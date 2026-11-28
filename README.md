@@ -103,6 +103,9 @@ decisions, the alert rules, are deterministic code. Alerts are therefore predict
 
 ### 3.2 AI used to build the project
 
+- **Claude** helped with most coding tasks, for example, it build the whole database format, while I designed how the queries would be run on them
+- **ChatGPT** helped with developing the system architecture, with minor debugging, and specific ideas like the different rules for the agent.
+
 Claude helped with the code, while GPT assisted with and verified the architecture design.
 
 ---
