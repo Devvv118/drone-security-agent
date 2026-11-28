@@ -1,0 +1,17 @@
+# Core (needed for generator, DB, rules, tests)
+pytest
+pandas
+python-dotenv
+
+# Dashboard
+streamlit
+
+# Agent (page 2: Gemini + LangChain)
+langchain
+langchain-core
+langchain-google-genai
+pydantic
+
+# Real video frame extraction (page 2)
+opencv-python-headless
+numpy
