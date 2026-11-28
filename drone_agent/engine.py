@@ -11,6 +11,12 @@ class RuleEngine:
         self.cfg = cfg or RuleConfig()
         self.rules = rules if rules is not None else default_rules(self.cfg)
 
+    def update_cfg(self, cfg: RuleConfig) -> None:
+        """Point the engine and every rule at a new config (rule state is kept)."""
+        self.cfg = cfg
+        for r in self.rules:
+            r.cfg = cfg
+
     def reset(self) -> None:
         for r in self.rules:
             r.reset()

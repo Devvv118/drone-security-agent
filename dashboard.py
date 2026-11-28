@@ -117,12 +117,9 @@ def render_settings() -> None:
                 value=info["rule_id"] not in r.disabled_rules)
 
         st.subheader("Video sampling (real clips)")
-        c1, c2, c3, c4 = st.columns(4)
+        c1, c2 = st.columns(2)
         every_s = c1.number_input("Sample every (s)", 0.1, 60.0, float(v.every_s), step=0.5)
-        min_change = c2.number_input("Skip if change below", 0.0, 1.0, float(v.min_change),
-                                     step=0.01, format="%.2f")
-        max_gap_s = c3.number_input("Always keep one every (s)", 1.0, 300.0, float(v.max_gap_s), step=1.0)
-        max_frames = c4.number_input("Max frames (API cost cap)", 1, 2000, int(v.max_frames))
+        max_frames = c2.number_input("Max frames (API cost cap)", 1, 2000, int(v.max_frames))
         stream_every = st.number_input(
             "Live stream: seconds between frames sent to Gemini", 0.0, 600.0,
             float(settings.stream.frame_interval_s), step=0.5,
@@ -159,8 +156,7 @@ def render_settings() -> None:
                 log_gap_seconds=int(log_gap),
                 disabled_rules=tuple(k for k, on in enabled.items() if not on),
             ),
-            VideoConfig(every_s=float(every_s), min_change=float(min_change),
-                        max_gap_s=float(max_gap_s), max_frames=int(max_frames), max_side=v.max_side),
+            VideoConfig(every_s=float(every_s), max_frames=int(max_frames), max_side=v.max_side),
             settings.telemetry,  # flight model is not edited here; keep what is saved
             StreamConfig(frame_interval_s=float(stream_every)),
         )
@@ -252,20 +248,23 @@ with st.sidebar:
                 result = streaming.run_stream(
                     SecurityPipeline(db, analyzer=an, cfg=rcfg),
                     vf.iter_videos(sources, VIDEO_FRAMES_DIR, start_iso, every_s=vs.every_s,
-                                   min_change=vs.min_change, max_gap_s=vs.max_gap_s,
                                    max_frames=vs.max_frames, max_side=vs.max_side),
                     telemetry_sim=(synthetic.TelemetrySimulator(settings.telemetry, seed=int(seed))
                                    if gen_tel else None),
-                    interval_s=settings.stream.frame_interval_s, on_frame=on_frame)
+                    interval_s=settings.stream.frame_interval_s, on_frame=on_frame,
+                    learn_vehicles=True)  # name the vehicles in frame 1 before streaming starts
+                from drone_agent.config import remember_known_vehicles
+                remember_known_vehicles(result["learned_vehicles"])
+                learned = ", ".join(result["learned_vehicles"]) or "none"
                 st.session_state["stream_msg"] = (
                     f"Streamed {result['frames']} frame(s), {result['unprocessed']} not "
-                    f"processed | {an.stats}")
+                    f"processed | known vehicles learned from frame 1: {learned} | {an.stats}")
                 st.rerun()  # redraw the tabs below with the data that just arrived
             with st.spinner("Extracting frames and calling Gemini..."):
                 recs = vf.extract_videos(
                     [vf.VideoSource(str(VIDEOS_DIR / c), location=vloc) for c in chosen],
-                    VIDEO_FRAMES_DIR, start_iso, every_s=vs.every_s, min_change=vs.min_change,
-                    max_gap_s=vs.max_gap_s, max_frames=vs.max_frames, max_side=vs.max_side)
+                    VIDEO_FRAMES_DIR, start_iso, every_s=vs.every_s,
+                    max_frames=vs.max_frames, max_side=vs.max_side)
                 if not recs:
                     st.error("No frames could be extracted from those clips.")
                 else:
@@ -371,7 +370,7 @@ with tab_tel:
     if tel_df.empty:
         st.write("No telemetry. Tick 'Generate matching drone telemetry' when analysing a video.")
     else:
-        tel_df["ts"] = pd.to_datetime(tel_df["ts"])
+        tel_df["ts"] = pd.to_datetime(tel_df["ts"], format="ISO8601")
         g1, g2 = st.columns(2)
         g1.caption("Altitude (m) and battery (%)")
         g1.line_chart(tel_df.set_index("ts")[["altitude_m", "battery_pct"]])

@@ -32,18 +32,11 @@ def test_extract_every_second_with_timestamps(tmp_path):
     assert (tmp_path / "f" / "frame_000001.jpg").exists()
 
 
-def test_static_video_skipped_but_heartbeat_kept(tmp_path):
+def test_every_sample_is_kept_even_when_the_video_is_static(tmp_path):
     v = make_video(tmp_path / "s.avi", seconds=12, moving=False)
-    recs = extract_frames(v, tmp_path / "f", "2026-11-27T00:00:00", every_s=1.0,
-                          min_change=0.02, max_gap_s=5.0)
-    # nothing changes: only t=0, 5, 10
-    assert [r["ts"][-2:] for r in recs] == ["00", "05", "10"]
-
-
-def test_moving_video_keeps_changing_frames(tmp_path):
-    v = make_video(tmp_path / "m.avi")
-    recs = extract_frames(v, tmp_path / "f", "2026-11-27T00:00:00", every_s=1.0, min_change=0.005)
-    assert len(recs) == 10
+    recs = extract_frames(v, tmp_path / "f", "2026-11-27T00:00:00", every_s=2.0)
+    # nothing changes, yet every 2 s sample is kept: t = 0, 2, ... 10
+    assert [r["ts"][-2:] for r in recs] == ["00", "02", "04", "06", "08", "10"]
 
 
 def test_max_frames_cap(tmp_path):

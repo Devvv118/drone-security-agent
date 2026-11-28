@@ -103,7 +103,7 @@ system responds correctly.
 | **Dict or object input** | The pipeline accepts plain dicts (as read from `.jsonl`) as well as dataclasses | `test_pipeline_accepts_plain_dicts`, `test_jsonl_round_trip` |
 | **Time boundaries** | Night window edges (22:00, 05:00); loiter timer resets after a gap; "walking" never counts as loitering | `test_is_night_boundaries`, `test_loitering_timer_resets_after_gap`, `test_walking_person_is_not_loitering` |
 | **Re-arming** | A drone-health alert fires once, does not repeat while the condition lasts, and fires again after recovery | `test_low_battery_fires_once_and_rearms`, `test_altitude_breach_fires_once_and_rearms`, `test_speed_breach_fires_once_and_rearms`, `test_geofence_breach_fires_once_and_rearms` |
-| **Video content** | A static video is mostly skipped but a heartbeat frame is still kept; a moving video keeps changing frames; a frame budget caps API cost, including across several clips | `test_static_video_skipped_but_heartbeat_kept`, `test_moving_video_keeps_changing_frames`, `test_max_frames_cap`, `test_total_frame_budget_across_videos` |
+| **Video content** | Every sampled frame is kept, even from a static video; a frame budget caps API cost, including across several clips | `test_every_sample_is_kept_even_when_the_video_is_static`, `test_max_frames_cap`, `test_total_frame_budget_across_videos` |
 | **Several clips** | Frame ids stay unique and time chains across clips; a folder of clips is discovered | `test_multiple_videos_unique_ids_and_chained_time`, `test_find_videos_in_folder` |
 | **Camera zone source** | Each frame's zone can come from the nearest telemetry record | `test_location_from_nearest_telemetry` |
 | **Live, paced arrival** | Frames are pulled lazily one at a time; the interval is measured start to start; no wait before the first frame; no extra wait if processing is already slow; interval 0 never sleeps | `test_paced_*` (5 tests), `test_frames_are_pulled_one_at_a_time_never_all_up_front`, `test_iter_frames_is_lazy_and_matches_extract_frames`, `test_iter_videos_is_lazy_across_clips` |
@@ -277,16 +277,15 @@ as `Blue Ford F150 spotted at garage, 12:00.` with no alert.
 | `test_telemetry_follows_zone_and_dock` | Docked means altitude and speed zero |
 | `test_telemetry_config_can_trigger_health_alerts` | High altitude and low starting battery raise alerts |
 
-### 6.6 Streaming and failure handling: `tests/test_streaming.py` (22)
+### 6.6 Streaming and failure handling: `tests/test_streaming.py` (27)
 Covered in sections 4 and 5. Groups: pacing (`test_paced_*`), lazy pulling, one Gemini call per frame,
-stream equals batch, simulated telemetry, per-frame commits, and all of the not-processed handling.
+stream equals batch, simulated telemetry, per-frame commits, learning known vehicles from the first frame, and all of the not-processed handling.
 
-### 6.7 Video extraction: `tests/test_video_frames.py` (12)
+### 6.7 Video extraction: `tests/test_video_frames.py` (11)
 | Test | Verifies |
 |---|---|
 | `test_extract_every_second_with_timestamps` | Sampling rate and timestamps |
-| `test_static_video_skipped_but_heartbeat_kept` | De-duplication with a guaranteed heartbeat |
-| `test_moving_video_keeps_changing_frames` | Motion is kept |
+| `test_every_sample_is_kept_even_when_the_video_is_static` | No frame is skipped as a near-duplicate |
 | `test_max_frames_cap` | API cost cap |
 | `test_downscale` | Images are downscaled before sending |
 | `test_missing_video_raises` | Clear error for a missing file |

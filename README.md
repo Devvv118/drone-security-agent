@@ -19,7 +19,8 @@ Gemini-powered agent when a key is provided.
 8. [Configuration](#8-configuration)
 9. [Real video, streaming and failure handling](#9-real-video-streaming-and-failure-handling)
 10. [Project layout](#10-project-layout)
-11. [Known limitations](#11-known-limitations)
+11. [Design artifacts](#11-design-artifacts)
+12. [Demo video](#12-demo-video)
 
 Testing is documented separately in [`TEST_REPORT.md`](TEST_REPORT.md).
 
@@ -84,6 +85,7 @@ through one query layer.
 | **The agent is grounded.** | LangChain tools only wrap `queries.py`, and the system prompt forbids inventing sightings, so answers come from the database, not the model's memory. |
 | **Vehicle identity is the lower-cased label** (for example `blue ford f150`). | Simple and effective given what the VLM reliably returns. The prompt asks for labels as `<Colour> <Make> <Model>` so the known-vehicle list matches. |
 | **Streaming is simulated without a queue.** | A lazy frame source, a pacing loop and the same per-frame steps as batch mode. One frame is in flight at a time, so there is nothing to rate-limit and the pacing interval is the API budget. |
+| **Known vehicles are learned from the first frame of a video.** | Before a real-video stream starts, Gemini names the vehicles in frame 1, giving several names per vehicle (for example `blue ford f150`, `blue truck`). All are added to the known-vehicle list and saved to settings. The known names, plus any unknown vehicle seen earlier in the stream, are then included in every per-frame prompt ("use that exact name"), so the same vehicle is not flagged as unknown under a slightly different label. Only then does the paced stream begin. |
 | **A failed analysis is never "nothing happened".** | A frame that cannot be analysed is stored as `unprocessed` with the reason. Rules are not run on it, no alert is invented, and the agent is told to report the coverage gap. |
 | **Telemetry for video clips is synthesised.** | Real clips carry no flight data. A simple flight model produces one record per frame so the drone-health rules also run on video. |
 
@@ -322,7 +324,7 @@ Settings are saved to `data/settings.json` and re-read on every dashboard run.
 | Group | Controls |
 |---|---|
 | `RuleConfig` | Night window, loiter and dwell times, group size, suspicious activities, restricted zones, known vehicles, repeat-entry threshold, battery / altitude / speed / geofence limits, log gap, per-rule on/off. |
-| `VideoConfig` | How real clips are sampled: every N s (default 2), skip near-identical frames (0.02), always keep one every N s (10), max frames (40, the API cost cap), max image side (1024 px). |
+| `VideoConfig` | How real clips are sampled: every N s (default 2; every sample is kept), max frames (40, the API cost cap), max image side (1024 px). |
 | `StreamConfig` | Seconds between frames handed to Gemini in live mode (default 5). |
 | `TelemetryConfig` | Flight model used when telemetry is synthesised (cruise altitude, jitter, speed, battery drain). Defaults are in `config.py`; edit the `telemetry` block of `data/settings.json` to change them. |
 
@@ -338,16 +340,16 @@ video file(s) -> OpenCV sampler -> frame JPEGs -> Gemini VLM analyzer -> Frame
               -> SecurityPipeline (store, index, log, rules, alerts) -> queries / agent / dashboard
 ```
 
-- **Sampling.** One frame every `--every` seconds. A frame nearly identical to the last kept one is
-  skipped, but one is always kept every `--max-gap` seconds so a stationary person still reaches the
-  loitering rule. `--max-frames` caps total API calls.
+- **Sampling.** One frame every `--every` seconds, and every sample is analysed (nothing is skipped as
+  "near-identical", so a stationary person always reaches the loitering rule). `--max-frames` caps total API calls.
 - **Timestamps and zones.** Clips carry no wall-clock time, so you supply `--start-ts` (later clips chain on
   after the previous one) and `--location`, or a `--manifest` with per-video values, or `--telemetry` to take
   each frame's zone from the nearest record.
 - **Reliability.** Retries with exponential backoff, a per-frame disk cache, and a small thread pool in batch mode.
 - **Simulated real time.** Frames are handed to the pipeline one at a time, at a fixed pace (default 5 s,
   start to start). If Gemini is slower than the interval, the stream runs late; it never bursts or sends
-  frames in parallel. Everything is committed after each frame, so the dashboard and `query` can read
+  frames in parallel. Before the first frame is streamed, the vehicles in it are named and added to the
+  known list (see section 2.2). Everything is committed after each frame, so the dashboard and `query` can read
   the database while a stream runs. Batch and stream modes produce identical alerts for the same frames.
 - **Not-processed frames.** If a frame cannot be analysed (API error after all retries, unreadable image,
   unusable model output), it is stored with `status = unprocessed`, the reason, time, zone and image path,
@@ -382,10 +384,17 @@ TEST_REPORT.md     testing documentation
 
 ---
 
-## 11. Known limitations
+## 11. Design artifacts
 
-- The tracker is a heuristic (type + label + zone, with `#2`, `#3` for repeats in one frame), so two different people in one zone can merge into one track across frames.
-- Vehicle identity relies on the VLM's label; two similar vehicles of the same colour and model are treated as one.
-- Telemetry for real clips is synthesised from frame timestamps, not real flight data.
-- Streaming is simulated, not a live camera feed or message broker.
-- The Streamlit dashboard and real Gemini answers are verified manually rather than by automated tests.
+All diagrams and flowcharts are in [`design_artifacts/`](design_artifacts/):
+
+| Artifact | What it shows |
+|---|---|
+| [`Architecture Diagram.png`](design_artifacts/Architecture%20Diagram.png) | How telemetry, video frames, the analyzer, pipeline, rule engine, database and the owner-facing interfaces (CLI, dashboard, agent) fit together. |
+| [`Problem Solving Process.png`](design_artifacts/Problem%20Solving%20Process.png) | How the problem was broken down and how the design decisions in section 2 were reached. |
+
+---
+
+## 12. Demo video
+
+[Watch the demo video](ADD_DEMO_VIDEO_LINK_HERE)

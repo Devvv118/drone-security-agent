@@ -2,11 +2,8 @@
 
 video file(s) -> frame records (dicts) compatible with the pipeline / VLM analyzer.
 
-Cost control (each kept frame = one Gemini call):
-  * sample every `every_s` seconds, not every frame;
-  * skip a sample that barely differs from the last KEPT frame (`min_change`),
-    but always keep one at least every `max_gap_s` so a stationary person is still
-    seen often enough for the loitering rule;
+Cost control (each frame = one Gemini call):
+  * sample every `every_s` seconds, not every frame; every sample is kept;
   * downscale to `max_side` pixels before saving.
 """
 from bisect import bisect_left
@@ -49,20 +46,8 @@ def nearest_location_fn(telemetry: Iterable[dict], default: str = "unknown") -> 
     return fn
 
 
-def _signature(img):
-    import cv2
-    small = cv2.resize(img, (64, 36), interpolation=cv2.INTER_AREA)
-    return cv2.cvtColor(small, cv2.COLOR_BGR2GRAY).astype("float32")
-
-
-def _change(a, b) -> float:
-    """Mean absolute pixel difference, 0..1."""
-    return float(abs(a - b).mean() / 255.0)
-
-
 def iter_frames(video_path, out_dir, start_ts: str, every_s: float = 1.0,
                 location: str = "unknown", first_frame_id: int = 1,
-                min_change: float = 0.0, max_gap_s: float = 5.0,
                 max_frames: Optional[int] = None, max_side: int = 1024,
                 location_fn: Optional[Callable[[str], str]] = None) -> Iterator[dict]:
     """Lazily yield frame records one at a time as the clip is decoded.
@@ -83,7 +68,7 @@ def iter_frames(video_path, out_dir, start_ts: str, every_s: float = 1.0,
         out.mkdir(parents=True, exist_ok=True)
 
         kept = 0
-        idx, fid, last_sig, last_kept_t = 0, first_frame_id, None, None
+        idx, fid = 0, first_frame_id
         while True:
             if idx % step != 0:
                 if not cap.grab():  # skip decoding work for frames we don't sample
@@ -94,35 +79,26 @@ def iter_frames(video_path, out_dir, start_ts: str, every_s: float = 1.0,
             if not ok:
                 break
             t_s = idx / fps
-            sig = _signature(img)
-            keep = (
-                last_sig is None
-                or min_change <= 0
-                or _change(sig, last_sig) >= min_change
-                or (t_s - last_kept_t) >= max_gap_s
-            )
-            if keep:
-                h, w = img.shape[:2]
-                if max(h, w) > max_side:
-                    k = max_side / max(h, w)
-                    img = cv2.resize(img, (int(w * k), int(h * k)), interpolation=cv2.INTER_AREA)
-                path = out / f"frame_{fid:06d}.jpg"
-                cv2.imwrite(str(path), img, [cv2.IMWRITE_JPEG_QUALITY, 85])
-                ts = (start + timedelta(seconds=t_s)).isoformat()
-                record = {
-                    "frame_id": fid,
-                    "ts": ts,
-                    "location": location_fn(ts) if location_fn else location,
-                    "description": "",
-                    "detections": [],
-                    "image_path": str(path),
-                }
-                fid += 1
-                kept += 1
-                last_sig, last_kept_t = sig, t_s
-                yield record
-                if max_frames and kept >= max_frames:
-                    break
+            h, w = img.shape[:2]
+            if max(h, w) > max_side:
+                k = max_side / max(h, w)
+                img = cv2.resize(img, (int(w * k), int(h * k)), interpolation=cv2.INTER_AREA)
+            path = out / f"frame_{fid:06d}.jpg"
+            cv2.imwrite(str(path), img, [cv2.IMWRITE_JPEG_QUALITY, 85])
+            ts = (start + timedelta(seconds=t_s)).isoformat()
+            record = {
+                "frame_id": fid,
+                "ts": ts,
+                "location": location_fn(ts) if location_fn else location,
+                "description": "",
+                "detections": [],
+                "image_path": str(path),
+            }
+            fid += 1
+            kept += 1
+            yield record
+            if max_frames and kept >= max_frames:
+                break
             idx += 1
     finally:
         cap.release()

@@ -6,6 +6,7 @@ Two ways to drive it, sharing the same per-item steps (`ingest_telemetry` /
   * streaming.run_stream(...)  - simulated real time: one frame at a time, paced.
 """
 import logging
+from dataclasses import replace
 from typing import Dict, Iterable, List, Optional
 
 from .analyzers import TextFrameAnalyzer
@@ -26,6 +27,7 @@ class SecurityPipeline:
         self.engine = engine or RuleEngine(self.cfg)
         self.analyzer = analyzer or TextFrameAnalyzer()
         self._last_logged: Dict[tuple, object] = {}
+        self._seen_unknown: List[str] = []
 
     # ------------------------------------------------------------ per-item steps
     def begin(self, reset: bool = True) -> None:
@@ -34,6 +36,43 @@ class SecurityPipeline:
             self.db.reset()
         self.engine.reset()
         self._last_logged = {}
+        self._seen_unknown: List[str] = []
+        self._share_known_vehicles()
+
+    def _share_known_vehicles(self) -> None:
+        """Tell the VLM analyzer which vehicles are known, so it reuses those exact names."""
+        if hasattr(self.analyzer, "known_vehicles"):
+            self.analyzer.known_vehicles = tuple(self.cfg.known_vehicles)
+            self.analyzer.seen_vehicles = tuple(self._seen_unknown)
+
+    def _remember_unknown_vehicles(self, frame: Frame) -> None:
+        """Keep the labels of unknown vehicles seen so far, so the next frame's prompt can
+        reuse them (one vehicle, one name: repeat-entry and dwell rules rely on it)."""
+        known = {v.strip().lower() for v in self.cfg.known_vehicles}
+        for d in frame.detections:
+            if d.vehicle_key and d.vehicle_key not in known and \
+                    d.vehicle_key not in {v.lower() for v in self._seen_unknown}:
+                self._seen_unknown.append(d.label.strip())
+        self._share_known_vehicles()
+
+    def learn_known_vehicles(self, record) -> List[str]:
+        """Ask the analyzer (Gemini) to name the vehicles in `record` and add every name, several
+        per vehicle, to the known-vehicle list used by the rules. Returns the names added.
+        Analyzers without `identify_vehicles` (text analyzer) learn nothing."""
+        identify = getattr(self.analyzer, "identify_vehicles", None)
+        if identify is None:
+            return []
+        try:
+            names = identify(record)
+        except Exception as exc:  # learning is best effort: the stream must still start
+            log.warning("Vehicle naming failed: %s", exc)
+            return []
+        added = [n for n in names if n not in {v.lower() for v in self.cfg.known_vehicles}]
+        if added:
+            self.cfg = replace(self.cfg, known_vehicles=tuple(self.cfg.known_vehicles) + tuple(added))
+            self.engine.update_cfg(self.cfg)
+            self._share_known_vehicles()
+        return added
 
     def ingest_telemetry(self, tel: Telemetry) -> List[Alert]:
         """Store one telemetry record and run the drone-health rules on it."""
@@ -56,7 +95,10 @@ class SecurityPipeline:
     def analyze_one(self, record) -> Frame:
         """Analyse a single frame; any analyzer error becomes an UNPROCESSED frame."""
         try:
-            return self.analyzer.analyze(record)
+            frame = self.analyzer.analyze(record)
+            if frame.status != UNPROCESSED:
+                self._remember_unknown_vehicles(frame)
+            return frame
         except Exception as exc:  # the stream must survive a bad frame
             log.warning("Frame analysis crashed: %s", exc)
             data = record.to_dict() if isinstance(record, Frame) else dict(record)

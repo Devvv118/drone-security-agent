@@ -74,7 +74,7 @@ def cmd_video(a):
     loc_fn = vf.nearest_location_fn(tel, a.location) if tel else None
     records = vf.extract_videos(
         sources, VIDEO_FRAMES_DIR, a.start_ts or f"{DEFAULT_DAY}T12:00:00",
-        every_s=a.every, min_change=a.min_change, max_gap_s=a.max_gap,
+        every_s=a.every,
         max_frames=a.max_frames, max_side=vs.max_side, location_fn=loc_fn,
     )
     if a.synth_telemetry and not tel:  # one telemetry record per extracted frame
@@ -137,11 +137,12 @@ def cmd_stream(a):
             raise SystemExit("No video files found.")
         source = vf.iter_videos(
             sources, VIDEO_FRAMES_DIR, a.start_ts or f"{DEFAULT_DAY}T12:00:00",
-            every_s=a.every, min_change=a.min_change, max_gap_s=a.max_gap,
+            every_s=a.every,
             max_frames=a.max_frames or vs.max_frames, max_side=vs.max_side)
         analyzer = GeminiVLMAnalyzer(cache_dir=VLM_CACHE_DIR, workers=1)
         pipeline = SecurityPipeline(db, analyzer=analyzer, cfg=settings.rules)
-        feed = {"telemetry_sim": synthetic.TelemetrySimulator(settings.telemetry, seed=a.seed)}
+        feed = {"telemetry_sim": synthetic.TelemetrySimulator(settings.telemetry, seed=a.seed),
+                "learn_vehicles": True}  # name the vehicles in frame 1 before streaming starts
 
     print(f"Streaming one frame every {interval:g}s (Ctrl-C to stop; progress is saved) ...",
           flush=True)
@@ -152,6 +153,10 @@ def cmd_stream(a):
         print("\nStopped by user. Everything processed so far is saved.")
         result = None
     print("Stored:", db.counts())
+    if result and result["learned_vehicles"]:
+        from drone_agent.config import remember_known_vehicles
+        remember_known_vehicles(result["learned_vehicles"])
+        print("Known vehicles learned from the first frame:", ", ".join(result["learned_vehicles"]))
     if result:
         print(f"Frames: {result['frames']}  not processed: {result['unprocessed']}  "
               f"alerts: {len(result['alerts'])}")
@@ -200,8 +205,6 @@ def main():
     s.add_argument("--start-ts", help="ISO time of the first video (later ones chain on)")
     s.add_argument("--telemetry", help="optional telemetry .jsonl; frame zone = nearest record")
     s.add_argument("--every", type=float, default=vs.every_s, help="sample one frame every N s")
-    s.add_argument("--min-change", type=float, default=vs.min_change, help="skip near-identical frames (0 = keep all)")
-    s.add_argument("--max-gap", type=float, default=vs.max_gap_s, help="but keep one at least every N s")
     s.add_argument("--max-frames", type=int, default=vs.max_frames, help="total frame budget (API cost cap)")
     s.add_argument("--synth-telemetry", action="store_true",
                    help="generate one drone-telemetry record per extracted frame")
@@ -220,8 +223,6 @@ def main():
     s.add_argument("--location", default="main_gate", help="zone the camera is covering")
     s.add_argument("--start-ts", help="ISO time of the first video (later ones chain on)")
     s.add_argument("--every", type=float, default=vs.every_s, help="sample one frame every N s of video")
-    s.add_argument("--min-change", type=float, default=vs.min_change, help="skip near-identical frames")
-    s.add_argument("--max-gap", type=float, default=vs.max_gap_s, help="but keep one at least every N s")
     s.add_argument("--max-frames", type=int, default=None,
                    help="stop after N frames (video default: Developer settings cap)")
     s.set_defaults(fn=cmd_stream)

@@ -7,6 +7,9 @@ per-item pipeline steps the batch path uses.
          ->  store + index + log  ->  rules  ->  alerts          (repeat)
 
 Design notes
+  * With `learn_vehicles=True`, the first frame is shown to the VLM before anything is
+    streamed; every name it gives the vehicles in it (several per vehicle) is added to the
+    KNOWN vehicles. Only then does the paced stream start, with that first frame included.
   * One frame is in flight at any time, so there is nothing to rate-limit. The pacing
     interval is the API budget: 1 call per `interval_s`.
   * The interval is measured start-to-start. If Gemini answers slower than the interval
@@ -19,6 +22,7 @@ Design notes
     database while the stream is still running.
 """
 import time
+from itertools import chain
 from typing import Callable, Iterable, Iterator, List, Optional
 
 from .models import UNPROCESSED, Alert, Frame, Telemetry
@@ -48,7 +52,7 @@ def _field(rec, name: str):
 
 def run_stream(pipeline, frames: Iterable, telemetry: Iterable = (), telemetry_sim=None,
                interval_s: float = 5.0, on_frame: Optional[Callable[[Frame, List[Alert]], None]] = None,
-               reset: bool = True, sleep: Callable[[float], None] = time.sleep,
+               reset: bool = True, learn_vehicles: bool = False, sleep: Callable[[float], None] = time.sleep,
                clock: Callable[[], float] = time.monotonic) -> dict:
     """Feed `frames` through `pipeline` one at a time, `interval_s` apart.
 
@@ -57,8 +61,10 @@ def run_stream(pipeline, frames: Iterable, telemetry: Iterable = (), telemetry_s
                   its timestamp (anything left over is flushed at the end)
     telemetry_sim a `synthetic.TelemetrySimulator`; one record is produced per frame
     on_frame      called after each frame as on_frame(frame, new_alerts), for live display
+    learn_vehicles  name the vehicles in the first frame and add them to the known list
+                    before the stream starts
 
-    Returns {"counts", "alerts", "frames", "unprocessed"}. Ctrl-C / exceptions leave
+    Returns {"counts", "alerts", "frames", "unprocessed", "learned_vehicles"}. Ctrl-C / exceptions leave
     everything processed so far safely committed.
     """
     tels = sorted((t if isinstance(t, Telemetry) else Telemetry.from_dict(t) for t in telemetry),
@@ -69,6 +75,13 @@ def run_stream(pipeline, frames: Iterable, telemetry: Iterable = (), telemetry_s
     n_frames = n_unprocessed = 0
 
     pipeline.begin(reset)
+    learned: List[str] = []
+    if learn_vehicles:
+        frames = iter(frames)
+        first = next(frames, None)
+        if first is not None:
+            learned = pipeline.learn_known_vehicles(first)
+            frames = chain([first], frames)
     try:
         for rec in paced(frames, interval_s, sleep, clock):
             ts, zone = _field(rec, "ts"), _field(rec, "location")
@@ -101,4 +114,4 @@ def run_stream(pipeline, frames: Iterable, telemetry: Iterable = (), telemetry_s
         pipeline.db.commit()
 
     return {"counts": pipeline.db.counts(), "alerts": alerts,
-            "frames": n_frames, "unprocessed": n_unprocessed}
+            "frames": n_frames, "unprocessed": n_unprocessed, "learned_vehicles": learned}

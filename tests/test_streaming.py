@@ -311,3 +311,90 @@ def test_stream_settings_round_trip_and_default(tmp_path):
     save_settings(Settings(stream=StreamConfig(frame_interval_s=3.5)), path)
     assert load_settings(path).stream.frame_interval_s == 3.5
     assert Settings().stream.frame_interval_s == 5.0
+
+
+# ------------------------------------------------------------------ learning known vehicles
+class NamingLLM:
+    """Answers the naming prompt with several names per vehicle; frames with one person."""
+
+    def __init__(self):
+        self.events = []
+
+    def invoke(self, messages):
+        text = messages[0].content[0]["text"]
+        if "FIRST frame" in text:
+            self.events.append("names")
+            return {"vehicles": [{"names": ["Blue Ford F150", "blue ford pickup truck", "Blue truck"]},
+                                 {"names": ["Grey Honda Civic", "blue truck"]}]}
+        self.events.append("frame")
+        return {"description": "A person stands at the gate.", "detections": [PERSON]}
+
+
+def test_vehicle_names_are_learned_from_first_frame_before_streaming_starts(tmp_path):
+    llm = NamingLLM()
+    pipeline = SecurityPipeline(SecurityDB(":memory:"), analyzer=vlm(llm))
+    res, _ = stream(pipeline, make_frames(tmp_path, n=3), learn_vehicles=True)
+
+    assert llm.events == ["names", "frame", "frame", "frame"]  # naming first, then the stream
+    # several names per vehicle, de-duplicated, and only those not already known
+    assert res["learned_vehicles"] == ["blue ford pickup truck", "blue truck", "grey honda civic"]
+    assert {"blue truck", "grey honda civic"} <= set(pipeline.cfg.known_vehicles)
+    assert pipeline.engine.cfg is pipeline.cfg and all(r.cfg is pipeline.cfg for r in pipeline.engine.rules)
+    assert res["frames"] == 3  # the first frame is still streamed
+
+
+def test_learning_is_off_by_default_and_a_failed_naming_does_not_stop_the_stream(tmp_path):
+    llm = NamingLLM()
+    off, _ = stream(SecurityPipeline(SecurityDB(":memory:"), analyzer=vlm(llm)),
+                    make_frames(tmp_path, n=2))
+    assert "names" not in llm.events and off["learned_vehicles"] == []
+
+    class NamingDown(NamingLLM):
+        def invoke(self, messages):
+            if "FIRST frame" in messages[0].content[0]["text"]:
+                raise RuntimeError("429 quota")
+            return super().invoke(messages)
+
+    res, _ = stream(SecurityPipeline(SecurityDB(":memory:"), analyzer=vlm(NamingDown())),
+                    make_frames(tmp_path, n=2), learn_vehicles=True)
+    assert res["learned_vehicles"] == [] and res["frames"] == 2
+
+
+def test_remember_known_vehicles_persists_without_duplicates(tmp_path):
+    from drone_agent.config import remember_known_vehicles
+    path = tmp_path / "settings.json"
+    remember_known_vehicles(["blue truck", "blue ford f150"], path)
+    assert load_settings(path).rules.known_vehicles == ("blue ford f150", "blue truck")
+
+
+def test_known_vehicles_are_named_in_every_frame_prompt_after_learning(tmp_path):
+    prompts = []
+
+    class Spy(NamingLLM):
+        def invoke(self, messages):
+            prompts.append(messages[0].content[0]["text"])
+            return super().invoke(messages)
+
+    stream(SecurityPipeline(SecurityDB(":memory:"), analyzer=vlm(Spy())),
+           make_frames(tmp_path, n=2), learn_vehicles=True)
+    naming, frames = prompts[0], prompts[1:]
+    assert "Known vehicles" not in naming  # the naming call gets no context
+    assert len(frames) == 2 and all(
+        "Known vehicles on this property" in p and "blue truck" in p and "use that exact name" in p
+        for p in frames)
+
+
+def test_unknown_vehicles_seen_earlier_are_named_in_later_frame_prompts(tmp_path):
+    prompts = []
+
+    class CivicLLM:
+        def invoke(self, messages):
+            prompts.append(messages[0].content[0]["text"])
+            return {"description": "A car.", "detections": [
+                {"object_type": "vehicle", "label": "Grey Honda Civic", "activity": "parked"}]}
+
+    stream(SecurityPipeline(SecurityDB(":memory:"), analyzer=vlm(CivicLLM())),
+           make_frames(tmp_path, n=3))
+    assert "already seen" not in prompts[0]
+    assert all("Other vehicles already seen in this video: Grey Honda Civic" in p for p in prompts[1:])
+    assert all(p.count("Grey Honda Civic") == 1 for p in prompts[1:])  # listed once, not per frame

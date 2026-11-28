@@ -9,15 +9,15 @@ persisted to data/settings.json:
 """
 import json
 import os
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, fields, replace
 from pathlib import Path
 
 DATA_DIR = Path("data")
 DB_PATH = DATA_DIR / "security.db"
 TELEMETRY_FILE = DATA_DIR / "telemetry.jsonl"
 FRAMES_FILE = DATA_DIR / "frames.jsonl"
-VIDEO_FRAMES_DIR = DATA_DIR / "video_frames"  # extracted JPEGs
 VLM_CACHE_DIR = DATA_DIR / "vlm_cache"  # per-frame Gemini results (saves quota on reruns)
+VIDEO_FRAMES_DIR = DATA_DIR / "video_frames"  # extracted JPEGs
 SETTINGS_FILE = DATA_DIR / "settings.json"  # saved developer settings
 VIDEOS_DIR = Path("video_clips")  # drop your clips here; the dashboard lists them
 VIDEO_EXTS = (".mp4", ".avi", ".mov", ".mkv", ".webm")
@@ -100,8 +100,6 @@ class RuleConfig:
 class VideoConfig:
     """Real-clip sampling (each kept frame = one Gemini call)."""
     every_s: float = 2.0  # sample one frame every N seconds
-    min_change: float = 0.02  # skip frames this similar to the last kept one (0 = keep all)
-    max_gap_s: float = 10.0  # ...but always keep one at least this often
     max_frames: int = 40  # total frame budget = API cost cap
     max_side: int = 1024  # downscale before saving / sending
 
@@ -179,3 +177,13 @@ def save_settings(settings: Settings, path=SETTINGS_FILE) -> None:
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(json.dumps(settings.to_dict(), indent=2), encoding="utf-8")
+
+
+def remember_known_vehicles(names, path=SETTINGS_FILE) -> None:
+    """Add vehicle names to the saved known-vehicle list (so the dashboard shows them as known)."""
+    if not names:
+        return
+    settings = load_settings(path)
+    merged = list(settings.rules.known_vehicles)
+    merged += [n for n in names if n not in merged]
+    save_settings(replace(settings, rules=replace(settings.rules, known_vehicles=tuple(merged))), path)
