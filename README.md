@@ -20,7 +20,6 @@ Gemini-powered agent when a key is provided.
 9. [Real video, streaming and failure handling](#9-real-video-streaming-and-failure-handling)
 10. [Project layout](#10-project-layout)
 11. [Design artifacts](#11-design-artifacts)
-12. [Demo video](#12-demo-video)
 
 Testing is documented separately in [`TEST_REPORT.md`](TEST_REPORT.md).
 
@@ -394,7 +393,3 @@ All diagrams and flowcharts are in [`design_artifacts/`](design_artifacts/):
 | [`Problem Solving Process.png`](design_artifacts/Problem%20Solving%20Process.png) | How the problem was broken down and how the design decisions in section 2 were reached. |
 
 ---
-
-## 12. Demo video
-
-[Watch the demo video](ADD_DEMO_VIDEO_LINK_HERE)
